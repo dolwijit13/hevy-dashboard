@@ -85,6 +85,15 @@ export const Heatmap: React.FC<HeatmapProps> = ({
     return Array.from(map.values()).sort((a, b) => b.count - a.count);
   }, [matrix, sessionsByDate]);
 
+  const selectedRoutineName = useMemo(() => {
+    if (!selectedRoutineId) return null;
+    return (
+      activeRoutinesInView.find((item) => item.routine.id === selectedRoutineId)?.routine.name ||
+      ROUTINE_DEFINITIONS[selectedRoutineId]?.name ||
+      selectedRoutineId
+    );
+  }, [activeRoutinesInView, selectedRoutineId]);
+
   const getCellColor = (day: HeatmapDay | null) => {
     if (!day || day.count === 0) {
       return 'bg-zinc-900/80 border-white/[0.04] hover:border-zinc-500';
@@ -135,7 +144,7 @@ export const Heatmap: React.FC<HeatmapProps> = ({
                 </h3>
                 {selectedRoutineId && (
                   <span className="text-xs font-mono text-amber-400 bg-amber-500/10 px-2 py-0.5 rounded-full border border-amber-500/20 flex items-center gap-1">
-                    กรอง: {ROUTINE_DEFINITIONS[selectedRoutineId]?.name || selectedRoutineId}
+                    กรอง: {selectedRoutineName}
                     <button
                       onClick={(e) => {
                         e.stopPropagation();
@@ -167,7 +176,7 @@ export const Heatmap: React.FC<HeatmapProps> = ({
                   ? 'bg-zinc-800 text-white shadow-sm border border-white/10'
                   : 'text-zinc-400 hover:text-zinc-200'
               }`}
-              title="แสดงสีแยกตาม Routine (Routine A, B, C, Push, Pull, Legs ฯลฯ)"
+              title="แสดงสีแยกตาม Routine (Torso, Limbs, Routine A–G, Push/Pull/Legs และ Routine ใหม่อัตโนมัติ)"
             >
               <Palette className="w-3.5 h-3.5 text-cyan-400" />
               <span>ตาม Routine</span>

@@ -276,7 +276,11 @@ export const GamificationView: React.FC<GamificationViewProps> = ({
             >
               <div>
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-mono font-bold text-purple-400 bg-purple-500/10 px-2.5 py-0.5 rounded-full border border-purple-500/20">
+                  <span
+                    className={`text-xs font-mono font-bold px-2.5 py-0.5 rounded-full border ${
+                      r.badgeClass || 'text-purple-400 bg-purple-500/10 border-purple-500/20'
+                    }`}
+                  >
                     {r.code}
                   </span>
                   <span className="text-base">{r.emojis}</span>
@@ -310,7 +314,7 @@ export const GamificationView: React.FC<GamificationViewProps> = ({
                 </div>
                 <div className="h-1.5 rounded-full bg-zinc-800 overflow-hidden">
                   <div
-                    className="h-full bg-purple-400 rounded-full"
+                    className={`h-full rounded-full ${r.dotColor || 'bg-purple-400'}`}
                     style={{ width: `${r.progressPercent}%` }}
                   />
                 </div>

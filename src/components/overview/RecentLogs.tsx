@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { WorkoutSession } from '../../types/fitness';
 import { getExerciseMetadata } from '../../config/exerciseMuscleMap';
 import { MUSCLE_ICON_MAP } from '../../config/anatomyIcons';
+import { getRoutineFromTitle } from '../../config/routineConfig';
 import { ListFilter, Calendar, Clock, ChevronDown, ChevronUp } from 'lucide-react';
 
 interface RecentLogsProps {
@@ -40,6 +41,7 @@ export const RecentLogs: React.FC<RecentLogsProps> = ({ sessions, onSelectExerci
       <div className="mt-4 space-y-3">
         {recentSessions.map((session) => {
           const isExpanded = expandedSessionId === session.id;
+          const routine = getRoutineFromTitle(session.title);
 
           const exerciseSetsMap = new Map<string, typeof session.sets>();
           session.sets.forEach((set) => {
@@ -61,10 +63,15 @@ export const RecentLogs: React.FC<RecentLogsProps> = ({ sessions, onSelectExerci
                 className="p-3.5 flex flex-wrap items-center justify-between gap-3 cursor-pointer select-none"
               >
                 <div className="flex items-center gap-3">
-                  <div className="w-2.5 h-2.5 rounded-full bg-emerald-400 shadow-glow-emerald" />
+                  <div className={`w-2.5 h-2.5 rounded-full shrink-0 ${routine.dotColor}`} />
                   <div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <span className="text-sm font-bold text-white">{session.title}</span>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-mono border ${routine.badgeClass}`}
+                      >
+                        {routine.name}
+                      </span>
                       <span className="text-xs font-mono text-zinc-400 flex items-center gap-1">
                         <Calendar className="w-3 h-3 text-zinc-500" />
                         {session.dateStr}

@@ -2,7 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import Papa from 'papaparse';
 import { getSupabaseServerClient } from './hevySync.ts';
-import { getRoutineFromTitle } from '../config/routineConfig.ts';
+import { getPrimaryRoutineForDay, getRoutineFromTitle } from '../config/routineConfig.ts';
 
 export interface WidgetDay {
   dateStr: string;
@@ -12,6 +12,10 @@ export interface WidgetDay {
   count: number;
   title: string;
   routineId?: string;
+  routineName?: string;
+  routineShortName?: string;
+  routineFill?: string;
+  routineStroke?: string;
 }
 
 export interface WidgetOptions {
@@ -36,24 +40,14 @@ export interface WidgetData {
 
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
-const ROUTINE_HEX_COLORS: Record<string, { fill: string; stroke: string }> = {
-  routine_a: { fill: '#0284c7', stroke: '#38bdf8' },
-  routine_b: { fill: '#4f46e5', stroke: '#818cf8' },
-  routine_c: { fill: '#d97706', stroke: '#fbbf24' },
-  routine_d: { fill: '#e11d48', stroke: '#fb7185' },
-  routine_e: { fill: '#c026d3', stroke: '#e879f9' },
-  push: { fill: '#ea580c', stroke: '#fb923c' },
-  pull: { fill: '#2563eb', stroke: '#60a5fa' },
-  legs: { fill: '#059669', stroke: '#34d399' },
-  upper: { fill: '#0d9488', stroke: '#2dd4bf' },
-  chest: { fill: '#dc2626', stroke: '#f87171' },
-  back: { fill: '#0891b2', stroke: '#22d3ee' },
-  shoulders: { fill: '#7c3aed', stroke: '#a78bfa' },
-  arms: { fill: '#ca8a04', stroke: '#facc15' },
-  core: { fill: '#475569', stroke: '#94a3b8' },
-  cardio: { fill: '#db2777', stroke: '#f472b6' },
-  other: { fill: '#059669', stroke: '#10b981' },
-};
+function escapeXml(str: string): string {
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
 
 function formatRelativeDate(d: Date): string {
   const now = new Date();
@@ -221,7 +215,10 @@ export async function getWidgetData(weeksCount = 18): Promise<WidgetData> {
       activeDaysInRange++;
     }
 
-    const routine = title ? getRoutineFromTitle(title) : undefined;
+    const routine =
+      info && info.sessionTitles.size > 0
+        ? getPrimaryRoutineForDay([], Array.from(info.sessionTitles))
+        : undefined;
 
     curWeek.push({
       dateStr: key,
@@ -231,6 +228,10 @@ export async function getWidgetData(weeksCount = 18): Promise<WidgetData> {
       count: workoutsOnDay,
       title,
       routineId: routine?.id,
+      routineName: routine?.name,
+      routineShortName: routine?.shortName,
+      routineFill: routine?.hexFill,
+      routineStroke: routine?.hexStroke,
     });
 
     if (curWeek.length === 7) {
@@ -307,9 +308,15 @@ export function renderHeatmapSvg(data: WidgetData, options: WidgetOptions = {}):
       let strokeWidth = 1;
 
       if (day.count > 0) {
-        if (mode === 'routine' && day.routineId && ROUTINE_HEX_COLORS[day.routineId]) {
-          fill = ROUTINE_HEX_COLORS[day.routineId].fill;
-          stroke = ROUTINE_HEX_COLORS[day.routineId].stroke;
+        if (mode === 'routine') {
+          if (day.routineFill && day.routineStroke) {
+            fill = day.routineFill;
+            stroke = day.routineStroke;
+          } else {
+            const fallbackRoutine = getRoutineFromTitle(day.title);
+            fill = fallbackRoutine.hexFill;
+            stroke = fallbackRoutine.hexStroke;
+          }
         } else {
           // Volume intensity
           if (day.count === 1) {
@@ -332,20 +339,57 @@ export function renderHeatmapSvg(data: WidgetData, options: WidgetOptions = {}):
   // Footer Legend
   let legendSvg = '';
   if (mode === 'routine') {
+    const legendMap = new Map<string, { label: string; fill: string; count: number }>();
+    data.displayWeeks.forEach((week) => {
+      week.forEach((day) => {
+        if (!day || day.count === 0) return;
+        const resolved =
+          day.routineId && day.routineFill && day.routineShortName
+            ? { id: day.routineId, shortName: day.routineShortName, hexFill: day.routineFill }
+            : getRoutineFromTitle(day.title);
+        const prev = legendMap.get(resolved.id);
+        if (prev) {
+          prev.count += 1;
+        } else {
+          legendMap.set(resolved.id, {
+            label: resolved.shortName,
+            fill: resolved.hexFill,
+            count: 1,
+          });
+        }
+      });
+    });
+
+    const topItems = Array.from(legendMap.values())
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 6);
+
+    const measuredItems = topItems.map((item) => {
+      const approxWidth = 18 + Math.max(12, item.label.length * 6.5) + 12;
+      return { ...item, width: approxWidth };
+    });
+    const maxLegendWidth = Math.max(180, width - 290);
+    const visibleItems: typeof measuredItems = [];
+    let usedWidth = 0;
+    for (const item of measuredItems) {
+      if (visibleItems.length > 0 && usedWidth + item.width > maxLegendWidth) break;
+      visibleItems.push(item);
+      usedWidth += item.width;
+    }
+
+    let cursorX = 0;
+    const itemsSvg = visibleItems
+      .map((item) => {
+        const cx = cursorX;
+        cursorX += item.width;
+        return `<circle cx="${cx}" cy="5" r="4" fill="${item.fill}" />\n        <text x="${cx + 8}" y="9" class="foot-txt">${escapeXml(item.label)}</text>`;
+      })
+      .join('\n        ');
+
+    const startX = width - 52 - usedWidth;
     legendSvg = `
-      <g transform="translate(${width - 240}, -10)">
-        <circle cx="0" cy="5" r="4" fill="#0284c7" />
-        <text x="8" y="9" class="foot-txt">A</text>
-        <circle cx="28" cy="5" r="4" fill="#4f46e5" />
-        <text x="36" y="9" class="foot-txt">B</text>
-        <circle cx="56" cy="5" r="4" fill="#d97706" />
-        <text x="64" y="9" class="foot-txt">C</text>
-        <circle cx="84" cy="5" r="4" fill="#e11d48" />
-        <text x="92" y="9" class="foot-txt">D</text>
-        <circle cx="112" cy="5" r="4" fill="#c026d3" />
-        <text x="120" y="9" class="foot-txt">E</text>
-        <circle cx="140" cy="5" r="4" fill="#059669" />
-        <text x="148" y="9" class="foot-txt">Legs</text>
+      <g transform="translate(${Math.max(240, startX)}, -10)">
+        ${itemsSvg}
       </g>
     `;
   } else {
@@ -421,7 +465,7 @@ export function renderHeatmapSvg(data: WidgetData, options: WidgetOptions = {}):
 
   <!-- Footer Info -->
   <g transform="translate(32, 338)">
-    <text x="0" y="0" class="foot-txt">Latest: <tspan class="foot-val">${data.latestWorkout.title}</tspan> (${data.latestWorkout.relativeText})</text>
+    <text x="0" y="0" class="foot-txt">Latest: <tspan class="foot-val">${escapeXml(data.latestWorkout.title)}</tspan> (${escapeXml(data.latestWorkout.relativeText)})</text>
     ${legendSvg}
   </g>
 </svg>`;

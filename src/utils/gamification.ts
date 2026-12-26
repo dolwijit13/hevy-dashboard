@@ -1,4 +1,5 @@
 import { WorkoutSession, WorkoutSet, PersonalRecord, BodyMeasurement } from '../types/fitness';
+import { getRoutineFromTitle, RoutineConfig } from '../config/routineConfig';
 
 export interface RankInfo {
   tierName: string;
@@ -36,6 +37,8 @@ export interface RoutineMastery {
   nextStarThreshold: number;
   progressPercent: number;
   lastTrainedDate?: Date;
+  badgeClass?: string;
+  dotColor?: string;
 }
 
 export interface SeasonQuest {
@@ -192,66 +195,93 @@ export function computeRankInfo(sessions: WorkoutSession[], sets: WorkoutSet[], 
   };
 }
 
-// 2. Routine Split Mastery (A, B, C, D, E and key routines)
+// 2. Routine Split Mastery (Dynamic across historical and future routines)
+const ROUTINE_MASTERY_META: Record<string, { name: string; emojis: string }> = {
+  routine_a: { name: 'Chest, Arms & Abs', emojis: '🍼💪🧱' },
+  routine_b: { name: 'Back & Legs / Pull', emojis: '🦅🍗' },
+  routine_c: { name: 'Chest & Shoulders', emojis: '🍼🪖' },
+  routine_d: { name: 'Legs & Arms', emojis: '🍗💪' },
+  routine_e: { name: 'Shoulders & Back', emojis: '🪖🦅' },
+  torso: { name: 'Chest, Back & Shoulders', emojis: '🛡️🦅' },
+  limbs: { name: 'Legs & Arms', emojis: '🦵💪' },
+  full_body: { name: 'Full Body Session', emojis: '🔥🏋️' },
+  anterior: { name: 'Front Chain Focus', emojis: '⚡🛡️' },
+  posterior: { name: 'Back Chain Focus', emojis: '🦅🦵' },
+  push: { name: 'Chest, Shoulders & Triceps', emojis: '⚡💪' },
+  pull: { name: 'Back, Rear Delts & Biceps', emojis: '🧲🦅' },
+  legs: { name: 'Quads, Hamstrings & Glutes', emojis: '🦵🔥' },
+  upper: { name: 'Upper Body', emojis: '🛡️💪' },
+  chest: { name: 'Chest Focus', emojis: '🍼🔥' },
+  back: { name: 'Back Focus', emojis: '🦅🔥' },
+  shoulders: { name: 'Delts & Traps', emojis: '🪖⚡' },
+  arms: { name: 'Biceps & Triceps', emojis: '💪⚡' },
+  core: { name: 'Abdominals', emojis: '🧱🔥' },
+  cardio: { name: 'Late Night / Light Activity', emojis: '🌙⚡' },
+};
+
 export function computeRoutineMastery(sessions: WorkoutSession[]): RoutineMastery[] {
-  const definitions = [
+  const groups = new Map<
+    string,
     {
-      id: 'routine_a',
-      name: 'Chest, Arms & Abs',
-      code: 'Routine A',
-      emojis: '🍼💪🧱',
-      matcher: (title: string) => title.startsWith('A') || title.includes('ChestArmsAbs'),
-    },
-    {
-      id: 'routine_b',
-      name: 'Back & Legs / Pull',
-      code: 'Routine B',
-      emojis: '🦅🍗',
-      matcher: (title: string) => title.startsWith('B') || title.includes('BackLegs') || title === 'Pull B',
-    },
-    {
-      id: 'routine_c',
-      name: 'Chest & Shoulders',
-      code: 'Routine C',
-      emojis: '🍼🪖',
-      matcher: (title: string) => title.startsWith('C') || title.includes('ChestShould'),
-    },
-    {
-      id: 'routine_d',
-      name: 'Legs & Arms',
-      code: 'Routine D',
-      emojis: '🍗💪',
-      matcher: (title: string) => title.startsWith('D') || title.includes('LegsArms'),
-    },
-    {
-      id: 'routine_e',
-      name: 'Shoulders & Back',
-      code: 'Routine E',
-      emojis: '🪖🦅',
-      matcher: (title: string) => title.startsWith('E') || title.includes('ShouldBack'),
-    },
-    {
-      id: 'routine_night',
-      name: 'Late Night Sessions',
-      code: 'Night Owl',
-      emojis: '🌙⚡',
-      matcher: (title: string) => title.includes('Late night') || title.includes('Evening'),
-    },
-  ];
+      routine: RoutineConfig;
+      sessionCount: number;
+      totalTonnage: number;
+      lastTrainedDate?: Date;
+    }
+  >();
 
-  return definitions.map((def) => {
-    const matchingSessions = sessions.filter((s) => def.matcher(s.title));
-    const sessionCount = matchingSessions.length;
-    let totalTonnage = 0;
-    let lastTrainedDate: Date | undefined;
+  let latestSessionTime = 0;
 
-    matchingSessions.forEach((s) => {
-      totalTonnage += s.totalVolumeKg;
-      if (!lastTrainedDate || s.startTime > lastTrainedDate) {
-        lastTrainedDate = s.startTime;
-      }
-    });
+  sessions.forEach((s) => {
+    const t = s.startTime.getTime();
+    if (t > latestSessionTime) latestSessionTime = t;
 
+    const routine = getRoutineFromTitle(s.title);
+    const existing = groups.get(routine.id) || {
+      routine,
+      sessionCount: 0,
+      totalTonnage: 0,
+      lastTrainedDate: undefined,
+    };
+    existing.sessionCount += 1;
+    existing.totalTonnage += s.totalVolumeKg;
+    if (!existing.lastTrainedDate || s.startTime > existing.lastTrainedDate) {
+      existing.lastTrainedDate = s.startTime;
+    }
+    groups.set(routine.id, existing);
+  });
+
+  const nonOtherGroups = Array.from(groups.values()).filter((g) => g.routine.id !== 'other');
+  const candidateGroups = nonOtherGroups.length > 0 ? nonOtherGroups : Array.from(groups.values());
+
+  const dayMs = 24 * 60 * 60 * 1000;
+  const refTime = latestSessionTime || Date.now();
+  const recent90Cutoff = refTime - 90 * dayMs;
+  const recent45Cutoff = refTime - 45 * dayMs;
+
+  const filtered = candidateGroups.filter((g) => {
+    const lastMs = g.lastTrainedDate ? g.lastTrainedDate.getTime() : 0;
+    return g.sessionCount >= 3 || lastMs >= recent90Cutoff;
+  });
+
+  const finalList = filtered.length > 0 ? filtered : candidateGroups;
+
+  const sorted = finalList
+    .sort((a, b) => {
+      const aLast = a.lastTrainedDate ? a.lastTrainedDate.getTime() : 0;
+      const bLast = b.lastTrainedDate ? b.lastTrainedDate.getTime() : 0;
+      const aIsRecent = aLast >= recent45Cutoff;
+      const bIsRecent = bLast >= recent45Cutoff;
+
+      if (aIsRecent && !bIsRecent) return -1;
+      if (!aIsRecent && bIsRecent) return 1;
+      if (aIsRecent && bIsRecent) return bLast - aLast;
+      return b.sessionCount - a.sessionCount;
+    })
+    .slice(0, 9);
+
+  return sorted.map(({ routine, sessionCount, totalTonnage, lastTrainedDate }) => {
+    const meta = ROUTINE_MASTERY_META[routine.id];
     const avgTonnage = sessionCount > 0 ? Math.round(totalTonnage / sessionCount) : 0;
 
     // Star Calculation (Roughly 1 star every 12-15 sessions = ~1-1.5 months)
@@ -278,10 +308,10 @@ export function computeRoutineMastery(sessions: WorkoutSession[]): RoutineMaster
     );
 
     return {
-      id: def.id,
-      name: def.name,
-      code: def.code,
-      emojis: def.emojis,
+      id: routine.id,
+      name: meta?.name || routine.description || routine.name,
+      code: routine.name,
+      emojis: meta?.emojis || '🏋️⚡',
       sessionCount,
       totalTonnage: Math.round(totalTonnage),
       avgTonnage,
@@ -289,6 +319,8 @@ export function computeRoutineMastery(sessions: WorkoutSession[]): RoutineMaster
       nextStarThreshold: nextThreshold,
       progressPercent,
       lastTrainedDate,
+      badgeClass: routine.badgeClass,
+      dotColor: routine.dotColor,
     };
   });
 }
